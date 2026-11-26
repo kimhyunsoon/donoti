@@ -1,5 +1,5 @@
 import { LitElement, html, css, nothing, type TemplateResult } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { customElement, state } from 'lit/decorators.js';
 import { tokens, ui } from '../style.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
@@ -154,7 +154,7 @@ export class PlanView extends LitElement {
         background: var(--bg);
         padding: 0 16px 8px;
       }
-      .day { margin: 8px 16px 20px; scroll-margin-top: calc(110px + env(safe-area-inset-top)); }
+      .day { margin: 8px 16px 20px; }
       .day-head { display: flex; align-items: baseline; gap: 8px; margin: 6px 4px 10px; }
       .day-head h2 { font-size: 1.1rem; margin: 0; }
       .today {
@@ -207,13 +207,12 @@ export class PlanView extends LitElement {
     void api('/api/auth/me');
   }
 
-  firstUpdated(): void {
-    const today = todayKst();
-    if (DAYS.some((d) => d.date === today)) this.jump(today, false);
-  }
+  // 일정 기간 중이면 오늘, 아니면 전체를 먼저 보여 준다
+  @state() private selected = DAYS.some((d) => d.date === todayKst()) ? todayKst() : 'all';
 
-  private jump(date: string, smooth = true): void {
-    this.renderRoot.querySelector(`#d${date}`)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
+  private select(key: string): void {
+    this.selected = key;
+    window.scrollTo(0, 0);
   }
 
   private renderPlace(p: Place): TemplateResult {
@@ -277,14 +276,15 @@ export class PlanView extends LitElement {
       </div>
       <div class="tabs">
         <div class="segmented">
+          <button class=${this.selected === 'all' ? 'on' : ''} @click=${(): void => this.select('all')}>전체</button>
           ${DAYS.map(
-            (d) => html`<button class=${d.date === today ? 'on' : ''} @click=${(): void => this.jump(d.date)}>${d.label}</button>`,
+            (d) => html`<button class=${this.selected === d.date ? 'on' : ''} @click=${(): void => this.select(d.date)}>${d.label}</button>`,
           )}
         </div>
       </div>
-      ${DAYS.map(
+      ${DAYS.filter((d) => this.selected === 'all' || d.date === this.selected).map(
         (d) => html`
-          <section class="day" id="d${d.date}">
+          <section class="day">
             <div class="day-head">
               <h2>${d.label}</h2>
               <span class="sub">${d.title}</span>
