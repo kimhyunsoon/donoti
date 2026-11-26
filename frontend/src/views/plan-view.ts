@@ -19,7 +19,6 @@ interface Item {
   // 이동 구간은 카드 없이 한 줄로 보여 준다
   move?: boolean;
   recipe?: boolean;
-  highlight?: boolean;
 }
 
 interface Day {
@@ -55,7 +54,7 @@ const DAYS: Day[] = [
         lines: ['3~4인분, 내일 아침에 먹을 것'],
       },
       { time: '저녁', title: '미역새우리조또', lines: ['2.2인분, 쌀 1.2컵(180g)'], recipe: true },
-      { time: '식후', title: '향수 선물', lines: ['르라보 어나더13'], highlight: true },
+      { time: '식후', title: '향수 선물', lines: ['르라보 어나더13'] },
     ],
   },
   {
@@ -77,7 +76,6 @@ const DAYS: Day[] = [
         title: '스모크타운 점심',
         lines: ['13:00 예약 (네이버 예약)', '14:30까지 식사 가능, 14:20쯤 일어나기', '생일 달 샐러드 S 무료 후기가 있으니 신분증 챙기기'],
         place: { name: '스모크타운 평택본점', addr: '경기 평택시 팽성읍 신흥북로49번길 28-3', tel: '0507-1491-9312' },
-        highlight: true,
       },
       { time: '14:20', title: '로데오거리까지 걸어서', lines: ['약 10분, 차는 스모크타운에 둠'], move: true },
       {
@@ -91,7 +89,6 @@ const DAYS: Day[] = [
         title: '마린센터 14층 전망대',
         lines: ['일몰 17:16, 하늘빛은 17:45까지', '1층 카페 쪽 엘리베이터로 14층, 입장과 주차 무료'],
         place: { name: '평택항마린센터', addr: '경기 평택시 포승읍 평택항만길 73', tel: '031-686-0600' },
-        highlight: true,
       },
       { time: '17:40', title: '메인스트리트로', lines: ['차로 약 4분'], move: true },
       {
@@ -172,7 +169,6 @@ export class PlanView extends LitElement {
       .time { font-weight: 700; font-size: 0.92rem; padding-top: 16px; text-align: right; font-variant-numeric: tabular-nums; }
       .item.move .time { padding-top: 8px; color: var(--text-sub); font-weight: 600; }
       .card { padding: 14px 16px; }
-      .card.hl { box-shadow: inset 3px 0 0 var(--accent); }
       .card h3 { margin: 0 0 4px; font-size: 1rem; }
       .lines { margin: 0; padding: 0; list-style: none; color: var(--text-sub); font-size: 0.88rem; line-height: 1.5; }
       .move-row { padding: 8px 4px; font-size: 0.9rem; }
@@ -255,7 +251,7 @@ export class PlanView extends LitElement {
     return html`
       <div class="item">
         <span class="time">${it.time}</span>
-        <div class="card ${it.highlight ? 'hl' : ''}">
+        <div class="card">
           <h3>${it.title}</h3>
           ${lines}
           ${it.place ? this.renderPlace(it.place) : nothing}
