@@ -18,7 +18,9 @@ interface Item {
   place?: Place;
   // 이동 구간은 카드 없이 한 줄로 보여 준다
   move?: boolean;
-  recipe?: boolean;
+  // 순서가 중요한 조리 과정은 번호로 보여 준다
+  steps?: string[];
+  note?: string;
 }
 
 interface Day {
@@ -32,10 +34,10 @@ const DAYS: Day[] = [
   {
     date: '2026-12-02',
     label: '12/2 수',
-    title: '전날 밤',
+    title: '전날',
     items: [
-      { time: '밤', title: '부채살 해동', lines: ['200~250g을 국거리 크기로 잘라 냉장실로 옮기기'] },
-      { time: '밤', title: '선물 확인', lines: ['르라보 어나더13 100ml 포장해 두기'] },
+      { time: '아침', title: '부채살 해동', lines: ['출근 전에 냉장실로 옮겨 두기'] },
+      { time: '밤', title: '새우 해동', lines: ['냉장실로 옮겨 두기'] },
     ],
   },
   {
@@ -45,15 +47,34 @@ const DAYS: Day[] = [
     items: [
       {
         time: '퇴근 후',
-        title: '미역 불리기',
-        lines: ['마른 자른미역 약 30g을 찬물에 15분', '미역국 20g, 리조또 8~10g으로 나눠 쓰기'],
+        title: '미리 만들어 두기',
+        lines: ['부채살은 냉장실에서 꺼내 두기', '퓨레용 마른 자른미역 7~8g을 찬물에 15분 불리기 (오일용 1g은 마른 채로 둠)'],
+        steps: [
+          '육수: 물에 치킨스톡, 다시마(5cm 2장), 월계수잎. 다시마는 끓기 직전, 월계수잎은 10분쯤 뒤 건지고 약불로 데워 둠',
+          '발사믹양파: 양파를 채 썰어 갈색이 날 때까지 볶고 발사믹으로 졸여 둠',
+          '퓨레: 불린 미역 7~8g을 10~20초 데쳐 찬물에 식히고, 육수로 농도 맞춰 블렌더로 감',
+          '새우 오일: 올리브오일에 새우 꼬리와 로즈마리 작은 가지를 약불로 우리고, 로즈마리는 향 나면 뺌. 마지막에 불을 조금 올려 마른 미역 1g을 넣고 초록색으로 부풀면 바로 건져 둠. 이어서 한입 크기로 자른 새우를 같은 오일에 80%만 익혀 오일째 그릇에 담고 육수 냄비 옆에 둠',
+          '양파 셀러리 마늘은 다져 둠',
+        ],
       },
       {
-        time: '퇴근 후',
-        title: '소고기 미역국 끓여 두기',
-        lines: ['3~4인분, 내일 아침에 먹을 것'],
+        time: '저녁',
+        title: '스테이크와 리조또 동시에',
+        lines: [
+          '리조또 2.2인분, 쌀 1.2컵(180g)',
+          '리조또는 기다려 주지 않고 스테이크는 레스팅으로 기다릴 수 있음. 그래서 리조또를 먼저 시작하고, 레스팅이 끝날 때 리조또를 담을 수 있게 맞춤',
+        ],
+        steps: [
+          '리조또 시작: 다진 채소를 올리브오일에 볶고 쌀을 넣어 볶음. 화이트와인을 날리고 육수를 나눠 붓기 시작',
+          '쌀이 절반쯤 익으면(심이 하얗고 단단할 때) 스테이크 시작: 부채살 물기를 닦고 소금 넉넉히, 센불 팬에 올림. 리조또는 육수 부을 때만 저으면 되니 그 사이에 고기를 뒤집음',
+          '모든 면을 잘 굽고 원하는 익힘 직전이 되면 마늘, 버터, 로즈마리를 넣고 베이스팅',
+          '고기를 꺼내 레스팅 5~7분. 여기서부터 리조또 마무리',
+          '레스팅 동안 리조또: 심이 살짝 남았을 때 불 끄고 찬 버터로 만테카레, 퓨레는 2/3 먼저 넣고 맛 보며 추가, 소금 후추 레몬즙으로 간',
+          '같은 시간 옆 화구: 발사믹양파를 스테이크 팬에 데움',
+          '리조또를 먼저 담고 새우를 올림(뜨거운 리조또 열로 마저 익음). 오일 두르고 바삭한 미역을 올림. 스테이크를 썰어 발사믹양파와 함께 담음',
+        ],
+        note: '리조또가 늦으면 레스팅을 10분까지 늘려도 되고, 고기가 늦으면 리조또 불을 줄이고 육수를 천천히 부음',
       },
-      { time: '저녁', title: '미역새우리조또', lines: ['2.2인분, 쌀 1.2컵(180g)'], recipe: true },
       { time: '식후', title: '향수 선물', lines: ['르라보 어나더13'] },
     ],
   },
@@ -62,7 +83,6 @@ const DAYS: Day[] = [
     label: '12/4 금',
     title: '평택 드라이브와 노을',
     items: [
-      { time: '아침', title: '미역국 먹기', lines: ['겉옷 챙기기 (전망대가 추움)'] },
       { time: '11:20', title: '집 출발, 카페 기디로', lines: ['차로 약 53분, 45km'], move: true },
       {
         time: '12:13',
@@ -101,17 +121,6 @@ const DAYS: Day[] = [
       { time: '20:20', title: '귀가' },
     ],
   },
-];
-
-const RECIPE_STEPS = [
-  '육수: 물에 치킨스톡, 다시마, 월계수잎. 다시마는 끓기 직전, 월계수잎은 10분쯤 뒤 건짐',
-  '퓨레: 불린 미역 7~8g을 10~20초 데쳐 찬물에 식히고, 육수로 농도 맞춰 블렌더로 감',
-  '새우 오일: 올리브오일에 새우 꼬리, 미역 조금(1g), 로즈마리 작은 가지 하나를 약불로. 로즈마리는 향 나면 빼고, 미역은 바삭해지면 건져 둠',
-  '양파, 셀러리, 마늘 다져 볶고, 씻지 않은 쌀을 가장자리가 반투명해질 때까지 2~3분 볶음',
-  '화이트와인 붓고 날린 뒤 육수를 나눠 부으며 13~15분. 가끔만 젓고, 심이 살짝 남은 되직한 상태에서 불 끔',
-  '새우를 한입 크기로 잘라 새우 오일에 살짝만 익힘',
-  '찬 버터로 만테카레, 퓨레는 2/3 먼저 넣고 맛 보며 추가. 소금, 후추, 레몬즙으로 간',
-  '담고 새우 올린 뒤 오일 두르고 바삭한 미역 부숴 올림',
 ];
 
 function todayKst(): string {
@@ -194,10 +203,10 @@ export class PlanView extends LitElement {
       .copy .v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       .copy .ic { color: var(--text-sub); flex-shrink: 0; }
       .tel { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 0.88rem; font-weight: 600; padding: 4px 2px; }
-      details { margin-top: 10px; }
-      summary { cursor: pointer; color: var(--accent); font-weight: 700; font-size: 0.9rem; padding: 4px 0; }
-      .recipe { margin: 8px 0 0; padding-left: 20px; font-size: 0.88rem; line-height: 1.55; }
-      .recipe li { margin-bottom: 6px; }
+      .steps { margin: 10px 0 0; padding-left: 20px; font-size: 0.9rem; line-height: 1.55; }
+      .steps li { margin-bottom: 8px; }
+      .steps li::marker { color: var(--accent); font-weight: 700; }
+      .note { margin: 4px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-weak); color: var(--text-sub); font-size: 0.85rem; line-height: 1.5; }
     `,
   ];
 
@@ -254,12 +263,8 @@ export class PlanView extends LitElement {
           <h3>${it.title}</h3>
           ${lines}
           ${it.place ? this.renderPlace(it.place) : nothing}
-          ${it.recipe
-            ? html`<details>
-                <summary>레시피 보기</summary>
-                <ol class="recipe">${RECIPE_STEPS.map((s) => html`<li>${s}</li>`)}</ol>
-              </details>`
-            : nothing}
+          ${it.steps ? html`<ol class="steps">${it.steps.map((st) => html`<li>${st}</li>`)}</ol>` : nothing}
+          ${it.note ? html`<p class="note">${it.note}</p>` : nothing}
         </div>
       </div>
     `;
