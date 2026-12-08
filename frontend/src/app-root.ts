@@ -8,9 +8,8 @@ import './views/settings-view.js';
 import './views/notifications-view.js';
 import './views/watch-form-view.js';
 import './views/trash-view.js';
-import './views/plan-view.js';
 
-// 해시 라우터: #/login #/settings #/notifications #/watch/* #/trash #/plan, 그 외 전부 → 홈
+// 해시 라우터: #/login #/settings #/notifications #/watch/* #/trash, 그 외 전부 → 홈
 @customElement('app-root')
 export class AppRoot extends LitElement {
   static styles = [
@@ -53,7 +52,6 @@ export class AppRoot extends LitElement {
     if (path.startsWith('#/notifications')) return html`<notifications-view></notifications-view>`;
     if (path.startsWith('#/watch/')) return html`<watch-form-view></watch-form-view>`;
     if (path.startsWith('#/trash')) return html`<trash-view></trash-view>`;
-    if (path.startsWith('#/plan')) return html`<plan-view></plan-view>`;
     return html`<home-view></home-view>`;
   }
 
