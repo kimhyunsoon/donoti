@@ -13,6 +13,8 @@ services:
         required: false
     environment:
       DATA_DIR: /data
+      # 스레드마다 메모리 묶음을 따로 두면 몰린 요청 뒤에 돌려주지 않고 남는다
+      MALLOC_ARENA_MAX: "4"
     volumes:
       - /root/workspace/donoti-data:/data         # SQLite + 시크릿 (백업 = 이 디렉토리 복사)
     expose:
