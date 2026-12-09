@@ -1,4 +1,4 @@
-// 4개 앱 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 //
 // better-sqlite3 와 같은 동작:
 // - 프로세스당 연결 1개(동기). 여기서는 Mutex 로 감싸 요청 사이 순서를 지킨다
@@ -87,9 +87,10 @@ pub fn message(e: &rusqlite::Error) -> String {
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
-/// 기동 시 1회: 파일 열기 + journal_mode=WAL + foreign_keys=ON
+/// 기동 시 1회: 파일 열기 + journal_mode=WAL + foreign_keys=ON, 다른 연결이 잠그고 있으면 5초까지 기다린다
 pub fn open(path: &str) -> Result<()> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let _ = DB.set(Mutex::new(conn));

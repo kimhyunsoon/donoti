@@ -1,4 +1,4 @@
-// 4개 앱(dogroo·donoti·docook·doquiz) 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 //
 // JS 의 JSON.stringify 와 같은 출력. serde_json 과 다른 점:
 // - 숫자: 정수값인 실수는 소수점 없이(2.0 → 2), 지수 표기 경계(1e21, 1e-7)와 `e+` 표기

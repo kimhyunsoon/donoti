@@ -1,4 +1,4 @@
-// 4개 앱 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;

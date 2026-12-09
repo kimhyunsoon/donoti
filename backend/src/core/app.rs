@@ -1,9 +1,9 @@
-// 4개 앱 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 //
 // Fastify 5 처리 순서를 따른다:
-//   onRequest(쿠키 → 세션 복원) → 라우트 찾기(없으면 404) → 본문 해석(JSON/텍스트/multipart, 1MiB)
-//   → preHandler(requireAuth 등) → 핸들러 → onSend(세션 저장·Set-Cookie)
-// 오류 본문은 Fastify 기본 모양 그대로({statusCode, code?, error, message}).
+//   Origin 검사 → onRequest(쿠키 → 세션 복원) → 라우트 찾기(없으면 404) → preHandler(requireAuth 등)
+//   → 본문 해석(JSON/텍스트 1MiB, multipart 는 앱이 정한 한도) → 핸들러 → onSend(세션 저장, Set-Cookie)
+// 오류 본문은 Fastify 기본 모양({statusCode, code?, error, message})이고, 500 대는 고정 문구만 보낸다.
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -68,6 +68,13 @@ impl Req {
         self.headers.get(k).and_then(|v| v.to_str().ok())
     }
 
+    /// 접속한 주소. gateway 가 X-Forwarded-For 끝에 붙인 값이다
+    pub fn client_ip(&self) -> Option<String> {
+        let last = self.headers.get_all("x-forwarded-for").iter().next_back()?;
+        let ip = last.to_str().ok()?.rsplit(',').next()?.trim();
+        (!ip.is_empty()).then(|| ip.to_string())
+    }
+
     /// req.body (JSON 일 때만 값, 텍스트면 문자열)
     pub fn body(&self) -> Option<Value> {
         match &self.body {
@@ -119,11 +126,30 @@ impl Req {
 
 // ───────── 응답 ─────────
 
+/// 응답 본문. 파일은 메모리에 올리지 않고 길이를 아는 스트림으로 보낸다
+pub enum Content {
+    Bytes(Bytes),
+    Stream { len: u64, body: AxBody },
+}
+
+impl Content {
+    pub fn len(&self) -> u64 {
+        match self {
+            Content::Bytes(b) => b.len() as u64,
+            Content::Stream { len, .. } => *len,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub content_type: Option<String>,
-    pub body: Bytes,
+    pub body: Content,
 }
 
 impl Reply {
@@ -133,7 +159,7 @@ impl Reply {
             status,
             headers: vec![],
             content_type: Some("application/json; charset=utf-8".into()),
-            body: Bytes::from(js::stringify(&v)),
+            body: Content::Bytes(Bytes::from(js::stringify(&v))),
         }
     }
 
@@ -148,7 +174,7 @@ impl Reply {
             status,
             headers: vec![],
             content_type: None,
-            body: Bytes::new(),
+            body: Content::Bytes(Bytes::new()),
         }
     }
 
@@ -158,7 +184,17 @@ impl Reply {
             status,
             headers: vec![],
             content_type: Some(content_type.into()),
-            body: body.into(),
+            body: Content::Bytes(body.into()),
+        }
+    }
+
+    /// 길이가 `len` 인 스트림 본문
+    pub fn stream(status: u16, content_type: &str, len: u64, body: AxBody) -> Reply {
+        Reply {
+            status,
+            headers: vec![],
+            content_type: Some(content_type.into()),
+            body: Content::Stream { len, body },
         }
     }
 
@@ -199,6 +235,7 @@ impl AppError {
             message: message.into(),
         }
     }
+    /// 500 대는 상세를 로그에만 남긴다
     pub fn reply(&self) -> Reply {
         let error = StatusCode::from_u16(self.status)
             .ok()
@@ -206,6 +243,12 @@ impl AppError {
             .unwrap_or("Error");
         let mut m = Map::new();
         m.insert("statusCode".into(), json!(self.status));
+        if self.status >= 500 {
+            tracing::error!("{} {}", self.code.as_deref().unwrap_or("-"), self.message);
+            m.insert("error".into(), json!(error));
+            m.insert("message".into(), json!(error));
+            return Reply::json(self.status, Value::Object(m));
+        }
         if let Some(c) = &self.code {
             m.insert("code".into(), json!(c));
         }
@@ -242,7 +285,8 @@ struct Route {
 
 pub struct Routes {
     by_method: HashMap<Method, matchit::Router<Route>>,
-    multipart: bool,
+    /// multipart 본문 한도. None 이면 multipart 를 받지 않는다
+    multipart: Option<usize>,
 }
 
 /// Fastify 경로(`/x/:id`, `/x/*`) → matchit (`/x/{id}`, `/x/{*wildcard}`)
@@ -271,13 +315,14 @@ impl Routes {
     pub fn new() -> Routes {
         Routes {
             by_method: HashMap::new(),
-            multipart: false,
+            multipart: None,
         }
     }
 
-    /// @fastify/multipart 등록 (multipart/form-data 본문을 받는다)
-    pub fn enable_multipart(&mut self) {
-        self.multipart = true;
+    /// @fastify/multipart 등록 (multipart/form-data 본문을 `limit` 바이트까지 받는다).
+    /// preHandler 가 없는 라우트는 BODY_LIMIT 까지만 받는다
+    pub fn enable_multipart(&mut self, limit: usize) {
+        self.multipart = Some(limit);
     }
 
     /// 플러그인 prefix + 경로. 경로가 '/' 이면 Fastify 처럼 prefix 와 prefix + '/' 둘 다
@@ -375,7 +420,7 @@ fn media_type(ct: &str) -> String {
 }
 
 async fn read_body(
-    app: &App,
+    multipart: Option<usize>,
     method: &Method,
     headers: &HeaderMap,
     body: AxBody,
@@ -448,8 +493,17 @@ async fn read_body(
             }
             Ok(Body::Json(v))
         }
-        "multipart/form-data" if app.routes.multipart => {
-            let bytes = axum::body::to_bytes(body, 64 * 1024 * 1024)
+        "multipart/form-data" if multipart.is_some() => {
+            let limit = multipart.unwrap_or(BODY_LIMIT);
+            if let Some(len) = headers
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| l.parse::<usize>().ok())
+                && len > limit
+            {
+                return Err(too_large());
+            }
+            let bytes = axum::body::to_bytes(body, limit)
                 .await
                 .map_err(|_| too_large())?;
             Ok(Body::Multipart {
@@ -479,6 +533,41 @@ pub fn not_found(method: &Method, url: &str) -> Reply {
     )
 }
 
+/// 하나뿐인 헤더 값
+fn only(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+    let mut all = headers.get_all(name).iter();
+    let first = all.next()?.to_str().ok()?;
+    all.next().is_none().then_some(first)
+}
+
+/// 이 주소에서 연 화면의 요청인지 (Origin 이 Host 와 같은지)
+pub fn same_origin(headers: &HeaderMap) -> bool {
+    let (Some(origin), Some(host)) = (
+        only(headers, header::ORIGIN),
+        only(headers, header::HOST).filter(|h| !h.is_empty()),
+    ) else {
+        return false;
+    };
+    let forwarded = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|p| p.split(',').next().unwrap_or("").trim());
+    let scheme = if forwarded == Some("https") {
+        "https"
+    } else {
+        "http"
+    };
+    origin.eq_ignore_ascii_case(&format!("{scheme}://{host}"))
+}
+
+/// 상태를 바꾸는 요청은 Origin 이 있으면 이 주소여야 한다
+fn origin_allowed(method: &Method, headers: &HeaderMap) -> bool {
+    *method == Method::GET
+        || *method == Method::HEAD
+        || !headers.contains_key(header::ORIGIN)
+        || same_origin(headers)
+}
+
 pub async fn handle(app: Arc<App>, req: Request<AxBody>) -> Response<AxBody> {
     let started = Instant::now();
     let (parts, body) = req.into_parts();
@@ -488,6 +577,15 @@ pub async fn handle(app: Arc<App>, req: Request<AxBody>) -> Response<AxBody> {
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".into());
+    if !origin_allowed(&method, &parts.headers) {
+        return finish_response(
+            &method,
+            Reply::error(403, "forbidden"),
+            vec![],
+            started,
+            &url,
+        );
+    }
     let path = parts.uri.path().to_string();
     let query = parse_query(parts.uri.query().unwrap_or(""));
     // trustProxy: X-Forwarded-Proto 첫 값
@@ -508,9 +606,20 @@ pub async fn handle(app: Arc<App>, req: Request<AxBody>) -> Response<AxBody> {
         None
     } else {
         Some(&joined)
-    });
+    })
+    .filter(|c| !c.is_empty());
 
-    let session = match session::load(&app.session, cookie.as_deref()) {
+    // 쿠키가 있을 때만 DB 를 읽으므로 그때만 blocking 스레드로 보낸다
+    let loaded = match cookie.clone() {
+        None => session::load(&app.session, None),
+        Some(c) => {
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || session::load(&app.session, Some(&c)))
+                .await
+                .unwrap_or_else(|e| Err(DbError::msg(e.to_string())))
+        }
+    };
+    let session = match loaded {
         Ok(s) => Some(s),
         Err(e) => {
             return finish_response(&method, AppError::from(e).reply(), vec![], started, &url);
@@ -532,16 +641,23 @@ pub async fn handle(app: Arc<App>, req: Request<AxBody>) -> Response<AxBody> {
     .await;
 
     // onSend: 세션 저장
-    let mut guard = session.lock().unwrap();
-    let cookies = match session::finish(guard.as_mut(), cookie.as_deref(), https) {
-        Ok(c) => c,
-        Err(e) => {
-            drop(guard);
-            return finish_response(&method, AppError::from(e).reply(), vec![], started, &url);
+    let taken = session.lock().unwrap().take();
+    let finished = match taken {
+        Some(s) if session::writes(&app.session, &s, cookie.as_deref(), https) => {
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut s = s;
+                session::finish(&app.session, Some(&mut s), cookie.as_deref(), https)
+            })
+            .await
+            .unwrap_or_else(|e| Err(DbError::msg(e.to_string())))
         }
+        mut s => session::finish(&app.session, s.as_mut(), cookie.as_deref(), https),
     };
-    drop(guard);
-    finish_response(&method, reply, cookies, started, &url)
+    match finished {
+        Ok(cookies) => finish_response(&method, reply, cookies, started, &url),
+        Err(e) => finish_response(&method, AppError::from(e).reply(), vec![], started, &url),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -575,40 +691,48 @@ async fn dispatch(
     let Some((route, params)) = found else {
         return not_found(&method, &url);
     };
-    let body = match read_body(app, &method, &headers, body).await {
-        Ok(b) => b,
-        Err(e) => return e.reply(),
-    };
-    let req = Req {
+    let mut req = Req {
         method,
         url,
         path,
         params,
         query,
         headers,
-        body,
+        body: Body::None,
         https,
         session,
     };
+    // preHandler 는 본문을 보지 않으므로 본문을 받기 전에 돈다
     if let Some(pre) = route.pre
         && let Some(r) = pre(&req)
     {
         return r;
     }
+    let multipart = match route.pre {
+        Some(_) => app.routes.multipart,
+        None => app.routes.multipart.map(|_| BODY_LIMIT),
+    };
+    req.body = match read_body(multipart, &req.method, &req.headers, body).await {
+        Ok(b) => b,
+        Err(e) => return e.reply(),
+    };
     // 핸들러 panic 도 500 으로 (Fastify 는 프로세스가 죽지 않는다)
     let fut = (route.handler)(req);
     match tokio::spawn(fut).await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            if e.status >= 500 {
-                tracing::error!("{}", e.message);
-            }
-            e.reply()
+        Ok(Err(e)) => e.reply(),
+        Err(join) => AppError::internal(format!("handler panic: {join}")).reply(),
+    }
+}
+
+/// 로그에 남길 주소. 공유 토큰은 가린다
+fn logged_url(url: &str) -> std::borrow::Cow<'_, str> {
+    match url.strip_prefix("/api/share/") {
+        Some(rest) => {
+            let end = rest.find(['/', '?']).unwrap_or(rest.len());
+            format!("/api/share/***{}", &rest[end..]).into()
         }
-        Err(join) => {
-            tracing::error!("handler panic: {join}");
-            AppError::internal("Internal Server Error").reply()
-        }
+        None => url.into(),
     }
 }
 
@@ -639,14 +763,14 @@ fn finish_response(
     tracing::info!(
         "{} {} {} {}ms",
         method,
-        url,
+        logged_url(url),
         reply.status,
         started.elapsed().as_millis()
     );
-    let body = if *method == Method::HEAD {
-        AxBody::empty()
-    } else {
-        AxBody::from(reply.body)
+    let body = match reply.body {
+        _ if *method == Method::HEAD => AxBody::empty(),
+        Content::Bytes(b) => AxBody::from(b),
+        Content::Stream { body, .. } => body,
     };
     b.body(body).unwrap()
 }
@@ -698,6 +822,17 @@ mod tests {
             js::stringify(&Value::Object(q)),
             r#"{"a":["1","2"],"b":"x y","c":"✓","d":""}"#
         );
+    }
+
+    #[test]
+    fn share_token_hidden_in_log() {
+        assert_eq!(logged_url("/api/share/abcDEF123"), "/api/share/***");
+        assert_eq!(
+            logged_url("/api/share/abc/files/f_1?x=1"),
+            "/api/share/***/files/f_1?x=1"
+        );
+        assert_eq!(logged_url("/api/share/abc?x=1"), "/api/share/***?x=1");
+        assert_eq!(logged_url("/api/pages/p_a/share"), "/api/pages/p_a/share");
     }
 
     #[test]

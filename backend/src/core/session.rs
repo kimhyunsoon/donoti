@@ -1,10 +1,11 @@
-// 4개 앱 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 //
 // @fastify/session 11.1.2 + @fastify/cookie 11.1.2 (cookie 2.0.1) 이식. 기존 쿠키·sessions 행과 호환:
 // - 쿠키 `sessionId` = `<sid>.<HMAC-SHA256(sid, secret) base64, '=' 제거>` (값은 인코딩 없이: cookie-octet 문자만이라)
 // - sid = 랜덤 24바이트 base64url (32자)
 // - sessions.sess = JSON.stringify(session) = {"cookie":{expires,originalMaxAge,originalExpires?,sameSite,secure,path,httpOnly,domain},<데이터>}
-// - saveUninitialized=false, rolling=true: 쿠키가 지금 세션과 같으면 요청마다 재저장 + Set-Cookie(만료 +90일)
+// - saveUninitialized=false. 쿠키가 지금 세션과 같으면 내용이 바뀌었거나 남은 기한이 하루 이상 줄었을 때만
+//   다시 저장하고 Set-Cookie(만료 +90일)를 보낸다. 쿠키 만료와 행의 expires 는 늘 함께 쓴다
 // - 만료 판정: 행의 expires < now 이면 없음, 복원된 쿠키의 originalExpires(직전 만료) || expires <= now 이면 파기 후 새 세션
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
@@ -19,6 +20,8 @@ use super::js;
 pub const COOKIE_NAME: &str = "sessionId";
 pub const MAX_AGE_MS: f64 = 1000.0 * 60.0 * 60.0 * 24.0 * 90.0; // 로그인 유지 90일
 const FALLBACK_TTL_MS: f64 = MAX_AGE_MS;
+/// 남은 기한이 이만큼 줄면 다시 저장해 늘린다
+const RENEW_AFTER_MS: f64 = 1000.0 * 60.0 * 60.0 * 24.0;
 
 pub struct Config {
     pub secret: String,
@@ -152,7 +155,6 @@ pub fn clear_cookie() -> String {
 
 pub struct Session {
     sid: String,
-    encrypted: String,
     cookie: Cookie,
     /// cookie 를 뺀 나머지 키 (userId 등), 삽입 순
     data: Map<String, Value>,
@@ -192,6 +194,23 @@ impl Session {
 
     fn is_modified(&self) -> bool {
         self.persisted_hash != self.hash()
+    }
+
+    /// 저장된 만료(original_expires)가 이번에 늘릴 만료보다 하루 이상 이르다
+    fn is_stale(&self) -> bool {
+        match (self.cookie.expires, self.cookie.original_expires) {
+            (Some(next), Some(stored)) => next - stored >= RENEW_AFTER_MS,
+            _ => true,
+        }
+    }
+
+    /// 로그인 때: 내용을 비우고 새 id 를 쓴다. 돌려준 옛 id 의 행은 호출한 쪽이 지운다
+    pub fn regenerate(&mut self) -> String {
+        self.data = Map::new();
+        self.cookie.original_expires = None;
+        self.cookie.expires = self.cookie.original_max_age.map(|ms| now_ms() + ms);
+        self.persisted_hash = String::new();
+        std::mem::replace(&mut self.sid, generate_id())
     }
 
     fn to_json(&self) -> String {
@@ -322,10 +341,8 @@ fn cookie_opts(cfg: &Config) -> Map<String, Value> {
 
 fn new_session(cfg: &Config, sid: Option<String>) -> Session {
     let sid = sid.unwrap_or_else(generate_id);
-    let encrypted = sign(&sid, &cfg.secret);
     let mut s = Session {
         sid,
-        encrypted,
         cookie: Cookie::new(&cookie_opts(cfg), now_ms()),
         data: Map::new(),
         persisted_hash: String::new(),
@@ -390,10 +407,8 @@ pub fn load(cfg: &Config, cookie: Option<&str>) -> db::Result<Session> {
             opts.insert(k.clone(), v.clone());
         }
     }
-    let encrypted = sign(&sid, &cfg.secret);
     let mut s = Session {
         sid,
-        encrypted,
         cookie: Cookie::new(&opts, now_ms()),
         data: parsed
             .into_iter()
@@ -422,17 +437,31 @@ pub fn load(cfg: &Config, cookie: Option<&str>) -> db::Result<Session> {
 
 /// 로그아웃: 저장소에서 지우고 request.session = null
 pub fn destroy(s: &Session) -> db::Result<()> {
+    forget(&s.sid)
+}
+
+/// 세션 행 지우기
+pub fn forget(sid: &str) -> db::Result<()> {
     let c = db::conn();
     db::run(
         &c,
         "DELETE FROM sessions WHERE sid = ?",
-        crate::params![s.sid.clone()],
+        crate::params![sid],
     )?;
     Ok(())
 }
 
+/// onSend 에서 세션 행을 쓰는지
+pub fn writes(cfg: &Config, s: &Session, cookie: Option<&str>, https: bool) -> bool {
+    let insecure = s.cookie.secure == Value::Bool(true) && !https;
+    let cookie = cookie.filter(|c| !c.is_empty());
+    let same = cookie.is_some_and(|c| c == sign(&s.sid, &cfg.secret));
+    !insecure && (s.is_modified() || (same && s.is_stale()))
+}
+
 /// onSend: 저장 여부 판단 + Set-Cookie 헤더 (없으면 빈 Vec)
 pub fn finish(
+    cfg: &Config,
     session: Option<&mut Session>,
     cookie: Option<&str>,
     https: bool,
@@ -440,23 +469,18 @@ pub fn finish(
     let Some(s) = session else { return Ok(vec![]) };
     let mut out = vec![];
     let cookie = cookie.filter(|c| !c.is_empty());
-    let should_save = if cookie != Some(s.encrypted.as_str()) {
-        s.is_modified()
-    } else {
-        true
-    };
-    let insecure = s.cookie.secure == Value::Bool(true) && !https;
-    if !should_save || insecure {
-        if cookie.is_some_and(|c| c != s.encrypted) {
+    let encrypted = sign(&s.sid, &cfg.secret);
+    if !writes(cfg, s, cookie, https) {
+        if cookie.is_some_and(|c| c != encrypted) {
             out.push(clear_cookie());
         }
         if s.saved {
-            out.push(s.cookie.set_cookie(&s.encrypted));
+            out.push(s.cookie.set_cookie(&encrypted));
         }
         return Ok(out);
     }
     s.save()?;
-    out.push(s.cookie.set_cookie(&s.encrypted));
+    out.push(s.cookie.set_cookie(&encrypted));
     Ok(out)
 }
 

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::core::app::{AppError, HResult, Reply, Req, Routes, require_auth};
-use crate::core::{db, password};
+use crate::core::{db, password, session};
 use crate::params;
 
 /// `const { username, password } = req.body` - body 가 undefined/null 이면 TypeError
@@ -20,6 +20,8 @@ pub fn destructure(req: &Req, first: &str) -> Result<(Option<Value>, Option<Valu
 
 async fn login(req: Req) -> HResult {
     let (username, password) = destructure(&req, "username")?;
+    let addr = req.client_ip().unwrap_or_default();
+    password::wait_turn(&addr).await;
     let user = {
         let c = db::conn();
         db::get(
@@ -28,18 +30,28 @@ async fn login(req: Req) -> HResult {
             &db::js_arg(username.as_ref()),
         )?
     };
-    let ok = match &user {
-        None => false,
-        Some(u) => {
-            let Some(Value::String(pw)) = password else {
-                return Err(AppError::type_error("pchstr must be a non-empty string"));
-            };
-            password::verify(db::text(u, "password_hash").unwrap_or("").to_string(), pw).await
-        }
+    // 없는 아이디도 같은 검사를 거친다
+    let ok = match (&user, password) {
+        (_, Some(Value::String(pw))) if !pw.is_empty() => match &user {
+            Some(u) => {
+                let hash = db::text(u, "password_hash").unwrap_or("").to_string();
+                password::verify(hash, pw).await
+            }
+            None => password::verify_absent(pw).await,
+        },
+        _ => false,
     };
     let Some(user) = user.filter(|_| ok) else {
+        password::failed(&addr);
         return Ok(Reply::error(401, "invalid_credentials"));
     };
+    password::succeeded(&addr);
+    let old = req.with_session(|s| s.as_mut().map(|s| s.regenerate()));
+    if let Some(old) = old {
+        tokio::task::spawn_blocking(move || session::forget(&old))
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))??;
+    }
     req.with_session(|s| {
         if let Some(s) = s {
             s.set("userId", user["id"].clone());
@@ -53,7 +65,7 @@ async fn login(req: Req) -> HResult {
 async fn logout(req: Req) -> HResult {
     let s = req.with_session(|s| s.take());
     if let Some(s) = s {
-        crate::core::session::destroy(&s)?;
+        session::destroy(&s)?;
     }
     Ok(Reply::ok(json!({ "ok": true })))
 }

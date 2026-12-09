@@ -1,4 +1,4 @@
-// dogroo·donoti 공통 사본 - 고칠 때 두 곳을 같이 고친다.
+// donote, dogroo, donoti 공통 사본 - 고칠 때 세 곳을 같이 고친다.
 //
 // node web-push 3.6.7 과 같은 발송: RFC 8291 aes128gcm 암호화 + RFC 8292 VAPID(ES256 JWT).
 // - 헤더: TTL 2419200(4주), Content-Encoding aes128gcm, Content-Type application/octet-stream, Urgency normal,

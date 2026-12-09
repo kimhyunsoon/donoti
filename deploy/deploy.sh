@@ -45,7 +45,8 @@ main() {
   cd deploy
   if (( ${#targets[@]} )); then
     echo "빌드 대상: ${targets[*]}"
-    docker compose up -d --build --remove-orphans "${targets[@]}"
+    # 캐시로만 빌드해 태그만 옮겨 간 경우에도 지금 태그의 이미지로 돌게 다시 만든다
+    docker compose up -d --build --force-recreate --remove-orphans "${targets[@]}"
     for svc in "${targets[@]}"; do echo "$head" > "$STATE_DIR/$svc"; done
   else
     echo "변경 없음 - 빌드 생략"

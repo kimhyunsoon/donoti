@@ -1,4 +1,4 @@
-// 4개 앱 공통 사본 - 고칠 때 네 곳을 같이 고친다.
+// 다섯 앱(donote, dogroo, donoti, docook, doquiz) 공통 사본 - 고칠 때 다섯 곳을 같이 고친다.
 //
 // YYYY-MM-DD 문자열 날짜 (TS dates.ts). Node(V8) Date 와 같게:
 // - `new Date('YYYY-MM-DDT00:00:00Z')`: 월 1~12, 일 1~31 이면 받고 넘치는 날은 다음 달로(2026-02-30 → 03-02), 형식이 다르면 Invalid
