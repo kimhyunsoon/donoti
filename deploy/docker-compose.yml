@@ -8,6 +8,9 @@ services:
     build: ../backend
     container_name: donoti-backend
     restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 1024
     env_file:
       - path: /etc/donoti/backend.env
         required: false
@@ -26,6 +29,9 @@ services:
     build: ../frontend
     container_name: donoti-frontend
     restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 256
     expose:
       - "80"
     networks:
