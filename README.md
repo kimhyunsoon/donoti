@@ -1,23 +1,26 @@
-# 🔔 donoti
+# 두노티 (donoti)
 
-웹 변경·재고 등을 감시해 Web Push로 알림을 보내는 개인용 PWA. 구조는 [docs/architecture.md](docs/architecture.md), 크롤러 작성 요령은 [docs/crawler-guide.md](docs/crawler-guide.md) 참고.
+상품 재고와 가격, 영화 잔여석, 환율과 주가, 게시판 새 글을 일정에 맞춰 확인하고 바뀌면 Web Push 로 알리는 감시 PWA.
 
-## 개발
+## 구조
 
-```sh
-./dev.sh   # backend(Rust :4646) + frontend(:4647) 동시 기동 (Rust 툴체인 필요, backend 만은 backend/dev.sh)
-           # → http://localhost:4647 접속
+```
+ 브라우저(PWA)
+      |
+ gateway Caddy (TLS, dogroo 저장소의 gateway/)
+      |                     |
+     /api                  나머지
+      |                     |
+ backend  Rust(axum, rusqlite)   frontend  Lit 3 + Vite, Caddy 정적 서빙
+   |-- 스케줄러 -> 크롤러(쇼핑, 영화, 시세, 게시판)
+   |-- 알림 큐 -> Web Push
+   '-- SQLite (감시, 알림, 구독)
 ```
 
-- 초기 계정: `backend/.env`의 `INITIAL_USERNAME` / `INITIAL_PASSWORD`
-- 알림 파이프라인 점검: 홈의 "이 기기에서 알림 받기" → "테스트 알림 보내기"
-
-## 로고
-
-`assets/donoti-mark.svg`가 마크 원본(단색 벡터). 아이콘·파비콘 규칙과 재생성 명령은 dogroo [docs/icon-guide.md](../dogroo/docs/icon-guide.md) 를 따른다.
-
-```sh
-python3 ../dogroo/assets/compose-icons.py assets/donoti-mark.svg '#fed3cc' assets
-for s in 180 192 512; do rsvg-convert -w $s assets/icon.svg -o frontend/public/icons/icon-$s.png; done
-rsvg-convert -w 512 assets/icon-maskable.svg -o frontend/public/icons/icon-512-maskable.png
-```
+| 폴더 | 내용 |
+|---|---|
+| `backend/` | API 서버, 스케줄러, 크롤러, 알림 발송 |
+| `frontend/` | 화면, 감시 등록 폼, 서비스 워커 |
+| `deploy/` | docker compose, 배포 스크립트 |
+| `docs/` | 구조, 크롤러 작성 요령 |
+| `assets/` | 로고와 아이콘 원본 |

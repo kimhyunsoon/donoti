@@ -4,3 +4,4 @@ dist/
 backend/data/
 *.log
 target/
+plan/
