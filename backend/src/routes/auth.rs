@@ -21,7 +21,9 @@ pub fn destructure(req: &Req, first: &str) -> Result<(Option<Value>, Option<Valu
 async fn login(req: Req) -> HResult {
     let (username, password) = destructure(&req, "username")?;
     let addr = req.client_ip().unwrap_or_default();
-    password::wait_turn(&addr).await;
+    let Some(_turn) = password::wait_turn(&addr).await else {
+        return Ok(Reply::error(429, "too_many_attempts"));
+    };
     let user = {
         let c = db::conn();
         db::get(
