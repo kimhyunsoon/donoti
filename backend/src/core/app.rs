@@ -8,18 +8,26 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::Body as AxBody;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::db::DbError;
 use super::js;
 use super::session::{self, Session};
 
 pub const BODY_LIMIT: usize = 1024 * 1024; // Fastify 기본 bodyLimit
+
+/// BODY_LIMIT 보다 큰 multipart 본문을 한꺼번에 메모리에 올려 둘 수 있는 수
+const MULTIPART_SLOTS: usize = 4;
+static MULTIPART: Semaphore = Semaphore::const_new(MULTIPART_SLOTS);
+/// 자리를 기다리는 시간과 본문을 다 받는 시간
+const MULTIPART_WAIT: Duration = Duration::from_secs(30);
+const MULTIPART_READ: Duration = Duration::from_secs(300);
 
 // ───────── 요청 ─────────
 
@@ -32,6 +40,8 @@ pub enum Body {
     Multipart {
         content_type: String,
         bytes: Bytes,
+        /// 요청이 끝날 때까지 쥐고 있는 자리
+        _slot: Option<SemaphorePermit<'static>>,
     },
 }
 
@@ -503,12 +513,26 @@ async fn read_body(
             {
                 return Err(too_large());
             }
-            let bytes = axum::body::to_bytes(body, limit)
+            let busy = || AppError::fst(503, "FST_MULTIPART_BUSY", "Too many uploads in progress");
+            let slot = if limit > BODY_LIMIT {
+                let permit = tokio::time::timeout(MULTIPART_WAIT, MULTIPART.acquire())
+                    .await
+                    .map_err(|_| busy())?
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                Some(permit)
+            } else {
+                None
+            };
+            let bytes = tokio::time::timeout(MULTIPART_READ, axum::body::to_bytes(body, limit))
                 .await
+                .map_err(|_| {
+                    AppError::fst(408, "FST_ERR_CTP_BODY_TIMEOUT", "Request body timeout")
+                })?
                 .map_err(|_| too_large())?;
             Ok(Body::Multipart {
                 content_type: ct,
                 bytes,
+                _slot: slot,
             })
         }
         _ => {
